@@ -21,7 +21,14 @@ curl -X POST "https://api.ecologits.ai/v1beta/estimations" \
   -d '{"provider": "openai", "model_name": "gpt-4o-mini", "output_token_count":150, "request_latency":1.2}'
 ```
 
-The API uses EcoLogits `0.11.3` and exposes estimation and catalog routes under `/v1beta`. Use `GET /health` for a lightweight health check; it returns HTTP `200` with `{"status":"ok"}` when the API is running.
+The API uses EcoLogits `0.12.0` and exposes estimation and catalog routes under `/v1beta`. Use `GET /health` for a lightweight health check; it returns HTTP `200` with `{"status":"ok"}` when the API is running.
+
+> **Breaking changes since EcoLogits `0.11.3`** (affects `POST /v1beta/estimations`):
+>
+> - An omitted `electricity_mix_zone` now defaults to the provider's registered datacenter location instead of the world average (`WOR`). Pass `"WOR"` explicitly to keep the previous results.
+> - An omitted `request_latency` is now estimated from the model's registered throughput (TPS/TTFT) data instead of a fixed high value, which changes the estimated energy use and impacts.
+> - Invalid input (e.g. negative token counts) is now rejected with HTTP `422` instead of `500`.
+> - An unknown model or electricity mix zone now returns HTTP `404` with the error details instead of `500`.
 
 ## Run API without Docker
 

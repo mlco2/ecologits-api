@@ -4,8 +4,8 @@ from app.api.v1beta.responses.models import MODELS_RESPONSES
 from app.api.v1beta.responses.providers import PROVIDERS_RESPONSES
 
 __all__ = [
-    "PROVIDERS_RESPONSES",
-    "MODELS_RESPONSES",
     "ELECTRICITY_MIX_RESPONSES",
     "ESTIMATIONS_RESPONSES",
+    "MODELS_RESPONSES",
+    "PROVIDERS_RESPONSES",
 ]

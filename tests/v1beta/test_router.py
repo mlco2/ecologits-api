@@ -1,5 +1,6 @@
+import pytest
+from ecologits.estimations.text import text_impacts
 from ecologits.model_repository import Providers
-from ecologits.tracers.utils import llm_impacts
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -71,13 +72,14 @@ def test_post_estimations():
         "electricity_mix_zone": "WOR",
     }
 
-    # Get the expected impacts directly from llm_impacts
-    expected_impacts = llm_impacts(
+    # Get the expected impacts directly from text_impacts
+    expected_impacts = text_impacts(
+        model_name=f"{payload['provider']}/{payload['model_name']}",
+        input_tokens=0,
+        output_tokens=payload["output_token_count"],
         provider=payload["provider"],
-        model_name=payload["model_name"],
-        output_token_count=payload["output_token_count"],
+        datacenter_location=payload["electricity_mix_zone"],
         request_latency=payload["request_latency"],
-        electricity_mix_zone=payload["electricity_mix_zone"],
     )
 
     # Call the API endpoint
@@ -94,20 +96,23 @@ def test_post_estimations():
 
 
 def test_post_estimations_default_electricity_mix():
-    """Test the POST /estimations endpoint without electricity_mix_zone (should use default)"""
+    """Test the POST /estimations endpoint without electricity_mix_zone (should use provider default)"""
     payload = {
         "provider": "openai",
         "model_name": "gpt-4o-mini",
         "output_token_count": 150,
         "request_latency": 0.8,
-        # electricity_mix_zone not provided, should default to "WOR"
+        # electricity_mix_zone not provided, should default to the provider's
+        # registered datacenter location
     }
 
-    # Get the expected impacts directly from llm_impacts
-    expected_impacts = llm_impacts(
+    # Get the expected impacts directly from text_impacts
+    expected_impacts = text_impacts(
+        model_name=f"{payload['provider']}/{payload['model_name']}",
+        input_tokens=0,
+        output_tokens=payload["output_token_count"],
         provider=payload["provider"],
-        model_name=payload["model_name"],
-        output_token_count=payload["output_token_count"],
+        datacenter_location=None,
         request_latency=payload["request_latency"],
     )
 
@@ -133,3 +138,95 @@ def test_post_estimations_missing_required_fields():
 
     response = client.post("/v1beta/estimations", json=payload)
     assert response.status_code == 422  # Unprocessable Entity for validation errors
+
+
+def test_post_estimations_provider_alias():
+    """Test the POST /estimations endpoint with a provider alias (google_genai -> google)"""
+    payload = {
+        "provider": "google_genai",
+        "model_name": "gemini-2.5-flash",
+        "output_token_count": 300,
+        "request_latency": 1.5,
+    }
+
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 200
+    assert response.json()["impacts"]["errors"] is None
+
+
+def test_post_estimations_unknown_model():
+    """Unknown model returns 404 with the error details"""
+    payload = {
+        "provider": "openai",
+        "model_name": "not-a-real-model",
+        "output_token_count": 300,
+    }
+
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 404
+    detail = response.json()["detail"]
+    assert detail[0]["code"] == "model-not-registered"
+    assert "not-a-real-model" in detail[0]["message"]
+
+
+def test_post_estimations_unknown_zone():
+    """Unknown electricity mix zone returns 404 with the error details"""
+    payload = {
+        "provider": "openai",
+        "model_name": "gpt-4o-mini",
+        "output_token_count": 300,
+        "electricity_mix_zone": "INVALID",
+    }
+
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 404
+    assert response.json()["detail"][0]["code"] == "zone-not-registered"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # Negative token count
+        {"provider": "openai", "model_name": "gpt-4o-mini", "output_token_count": -1},
+        # Non-positive latency
+        {
+            "provider": "openai",
+            "model_name": "gpt-4o-mini",
+            "output_token_count": 300,
+            "request_latency": 0,
+        },
+    ],
+)
+def test_post_estimations_invalid_input(payload):
+    """Invalid token count or latency is rejected with 422, not 500"""
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 422
+
+
+def test_post_estimations_without_latency():
+    """Omitted latency is estimated from registered TPS/TTFT data"""
+    payload = {
+        "provider": "openai",
+        "model_name": "gpt-4o-mini",
+        "output_token_count": 300,
+    }
+
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 200
+    assert response.json()["impacts"]["errors"] is None
+    assert response.json()["impacts"]["energy"]["value"] is not None
+
+
+def test_post_estimations_huggingface_fallback():
+    """huggingface_hub is not supported by text_impacts and falls back to llm_impacts"""
+    payload = {
+        "provider": "huggingface_hub",
+        "model_name": "databricks/dolly-v2-12b",
+        "output_token_count": 100,
+        "request_latency": 1.5,
+    }
+
+    response = client.post("/v1beta/estimations", json=payload)
+    assert response.status_code == 200
+    assert response.json()["impacts"]["errors"] is None
+    assert response.json()["impacts"]["energy"]["value"] is not None

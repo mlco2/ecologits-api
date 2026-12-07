@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -15,9 +14,9 @@ class Settings(BaseSettings):
     description: str = _DESCRIPTION_FILE.read_text()
 
     # CORS Configuration
-    allowed_origins: List[str] = ["*"]
-    allowed_methods: List[str] = ["*"]
-    allowed_headers: List[str] = ["*"]
+    allowed_origins: list[str] = ["*"]
+    allowed_methods: list[str] = ["*"]
+    allowed_headers: list[str] = ["*"]
 
     # API Configuration
     docs_url: str = "/docs"

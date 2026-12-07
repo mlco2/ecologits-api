@@ -1,6 +1,7 @@
 from ecologits.electricity_mix_repository import electricity_mixes
+from ecologits.estimations.text import text_impacts
 from ecologits.model_repository import Providers, models
-from ecologits.tracers.utils import llm_impacts
+from ecologits.tracers.utils import ImpactsOutput, llm_impacts
 from fastapi import APIRouter, Body, HTTPException
 
 from app.api.v1beta.responses import (
@@ -11,6 +12,52 @@ from app.api.v1beta.responses import (
 )
 
 api_router_v1beta = APIRouter(prefix="/v1beta")
+
+# Providers accepted by ecologits.estimations.text_impacts.
+_TEXT_PROVIDERS = {"openai", "anthropic", "cohere", "google", "mistralai"}
+_TEXT_PROVIDER_ALIASES = {"google_genai": "google"}
+
+
+def compute_text_impacts(
+    provider: str,
+    model_name: str,
+    output_token_count: int,
+    datacenter_location: str | None = None,
+    request_latency: float | None = None,
+) -> ImpactsOutput:
+    """Estimate the impacts of a text generation request.
+
+    Args:
+        provider: EcoLogits provider ID (e.g. "google_genai", "openai").
+        model_name: Provider-specific model name (e.g. "gpt-4o-mini").
+        output_token_count: Number of generated tokens.
+        datacenter_location: ISO 3166-1 alpha-3 zone; provider default when None.
+        request_latency: Measured request latency in seconds; estimated from
+            registered TPS/TTFT when None.
+
+    Returns:
+        Impacts with model and electricity mix warnings.
+    """
+    text_provider = _TEXT_PROVIDER_ALIASES.get(provider, provider)
+    if text_provider in _TEXT_PROVIDERS:
+        return text_impacts(
+            model_name=f"{text_provider}/{model_name}",
+            input_tokens=0,
+            output_tokens=output_token_count,
+            provider=text_provider,
+            datacenter_location=datacenter_location,
+            request_latency=request_latency,
+        )
+
+    # shortcut: text_impacts has no Hugging Face support yet and llm_impacts is deprecated
+    # as of ecologits 0.12.0; drop this fallback once text_impacts covers Hugging Face.
+    return llm_impacts(
+        provider=provider,
+        model_name=model_name,
+        output_token_count=output_token_count,
+        request_latency=float("inf") if request_latency is None else request_latency,
+        electricity_mix_zone=datacenter_location,
+    )
 
 
 @api_router_v1beta.get(
@@ -117,27 +164,39 @@ def post_estimations(
         default=None,
         embed=True,
         examples=[1.5],
-        description="Measured request latency in seconds.",
+        description=(
+            "Measured request latency in seconds. When omitted, latency is estimated "
+            "from the model's registered throughput (TPS/TTFT) data."
+        ),
     ),
     electricity_mix_zone: str | None = Body(
         default=None,
         embed=True,
         examples=["WOR"],
-        description="ISO 3166-1 alpha-3 zone code for the electricity mix. Defaults to `WOR` (world average). (use `GET /v1beta/electricity-mix-zones/{zone}` to check zone availability)",
+        description=(
+            "ISO 3166-1 alpha-3 zone code for the electricity mix. "
+            "Defaults to the provider's registered datacenter location. "
+            "(use `GET /v1beta/electricity-mix-zones/{zone}` to check zone availability)"
+        ),
     ),
 ):
     try:
-        impacts = llm_impacts(
+        impacts = compute_text_impacts(
             provider=provider,
             model_name=model_name,
             output_token_count=output_token_count,
-            # Use high request latency if not provided, to default the latency estimation made with
-            # the TPS and TTFT data from OpenRouter.
-            # TODO: remove the high value when the estimations module in EcoLogits (Python) is ready
-            request_latency=request_latency if request_latency is not None else 1e6,
-            electricity_mix_zone=electricity_mix_zone,
+            datacenter_location=electricity_mix_zone,
+            request_latency=request_latency,
         )
-        return {"impacts": impacts}
 
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to Estimate impacts")
+
+    if impacts.errors:
+        # Hard failures (unknown model/zone) are client errors: no estimate is computed.
+        raise HTTPException(
+            status_code=404, detail=[e.model_dump() for e in impacts.errors]
+        )
+    return {"impacts": impacts}
