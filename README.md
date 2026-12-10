@@ -66,12 +66,30 @@ See the [deployment guide](DEPLOYMENT.md) for a simple guide to running the API 
 Use the `/v1beta/estimations` endpoint to estimate the environmental impacts of your LLM generation requests by providing:
 
 - Provider name (e.g., "openai")
-- Model name (e.g., "gpt-4o-mini")
+- Model name (e.g., "gpt-6-luna")
 - Output token count
 - Request latency (optional)
 - Electricity mix zone (optional, defaults to "WOR")
 
 Try it out at: [http://localhost:8000/docs#/Estimations/post_estimations_v1beta_estimations_post](http://localhost:8000/docs#/Estimations/post_estimations_v1beta_estimations_post)
+
+### `/v1/estimations/text`
+
+`/v1/estimations` (v1beta) wraps the legacy `llm_impacts` function and is kept for existing clients. New clients should use `POST /v1/estimations/text`, a thin wrapper over `ecologits.estimations.text_impacts` (EcoLogits 0.12.0): the body fields have the same names as the function arguments.
+
+- Model ID with its provider namespace (e.g., `openai/gpt-6-luna`)
+- Input and output token counts
+- Optional overrides: `provider`, `request_latency`, `datacenter_location`, `datacenter_pue`, `datacenter_wue`, `cache_read_tokens`, `cache_write_tokens`
+
+Input tokens and prompt caching are validated but do not affect estimates yet. The catalog routes (`/v1beta/providers`, `/v1beta/models/{provider}`, `/v1beta/electricity-mix-zones/{zone}`) remain under `/v1beta` and are shared by both estimation routes.
+
+```bash
+curl -X POST "https://api.ecologits.ai/v1/estimations/text" \
+  -H "Content-Type: application/json" \
+  -d '{"model_name": "openai/gpt-6-luna", "input_tokens": 100, "output_tokens": 300}'
+```
+
+Unknown models, providers and zones return HTTP `404` with the EcoLogits error codes (`model-not-registered`, `zone-not-registered`). Invalid token counts, cache splits, latency, PUE or WUE return HTTP `422`.
 
 ## Run tests
 
