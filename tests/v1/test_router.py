@@ -130,3 +130,83 @@ def test_post_estimations_text_invalid(payload):
     response = client.post("/v1/estimations/text", json=payload)
 
     assert response.status_code == 422
+
+
+def post_expert(**overrides: float) -> dict:
+    """Post an expert request on openai/gpt-6-luna and return the impacts."""
+    payload = {
+        "model_name": "openai/gpt-6-luna",
+        "input_tokens": 0,
+        "output_tokens": 300,
+    } | overrides
+    return client.post("/v1/estimations/text", json=payload).json()
+
+
+def test_post_estimations_text_expert_overrides_equal_to_registered_values():
+    """Overriding with the model's own registered values changes nothing."""
+    # Registered for openai/gpt-6-luna: tps 65.0, ttft 2.17.
+    overrides = post_expert(tps=65.0, ttft=2.17)
+
+    assert overrides == post_expert()
+
+
+def test_post_estimations_text_expert_parameter_override():
+    """A parameter override replaces the model's min/max range by a plain number."""
+    baseline = post_expert()["impacts"]["energy"]["value"]
+    # Registered active parameters for openai/gpt-6-luna: 3.8 to 11 billions.
+    energy = post_expert(model_active_parameter_count=3.8)["impacts"]["energy"]["value"]
+
+    assert energy == baseline["min"]
+
+
+def test_post_estimations_text_expert_latency_override():
+    """A lower throughput raises the energy, and a measured latency caps it."""
+    baseline = post_expert()["impacts"]["energy"]["value"]
+
+    slow = post_expert(tps=10)["impacts"]["energy"]
+    capped = post_expert(tps=10, request_latency=1.5)["impacts"]["energy"]
+    measured = post_expert(request_latency=1.5)["impacts"]["energy"]
+
+    assert slow["value"]["min"] > baseline["max"]
+    assert capped == measured
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"model_active_parameter_count": 0},
+        {"model_active_parameter_count": -1},
+        {"model_total_parameter_count": 0},
+        {"tps": 0},
+        {"ttft": -1},
+        {"tps": "fast"},
+    ],
+)
+def test_post_estimations_text_expert_override_invalid(override: float):
+    """Expert overrides must be positive numbers, or non-negative for `ttft`."""
+    response = client.post(
+        "/v1/estimations/text",
+        json={
+            "model_name": "openai/gpt-6-luna",
+            "input_tokens": 0,
+            "output_tokens": 300,
+        }
+        | override,
+    )
+
+    assert response.status_code == 422
+
+
+def test_post_estimations_text_expert_override_unknown_model():
+    """Expert overrides do not bypass the unknown-model check."""
+    response = client.post(
+        "/v1/estimations/text",
+        json={
+            "model_name": "openai/does-not-exist",
+            "input_tokens": 0,
+            "output_tokens": 300,
+            "tps": 10,
+        },
+    )
+
+    assert response.status_code == 404

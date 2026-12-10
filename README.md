@@ -83,6 +83,13 @@ Try it out at: [http://localhost:8000/docs#/Estimations/post_estimations_v1beta_
 
 Input tokens and prompt caching are validated but do not affect estimates yet. The catalog routes (`/providers`, `/models/{provider}`, `/electricity-mix-zones/{zone}`) are available under both `/v1` and `/v1beta` and return the same responses.
 
+Expert overrides replace the model's registered values. Omit them to keep the defaults:
+
+- `model_active_parameter_count`, `model_total_parameter_count`: parameter counts in billions, as in `/v1beta/models/{provider}`.
+- `tps`, `ttft`: generation speed in tokens per second, and time to first token in seconds. They are used to estimate the latency and are ignored when `request_latency` is lower than the estimated latency.
+
+When every model input is a plain number, for example after a parameter override, impact values are plain numbers instead of `{"min", "max"}` intervals.
+
 ```bash
 curl -X POST "https://api.ecologits.ai/v1/estimations/text" \
   -H "Content-Type: application/json" \

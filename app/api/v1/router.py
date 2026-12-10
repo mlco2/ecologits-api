@@ -1,9 +1,75 @@
-from ecologits.estimations.text import text_impacts
+from ecologits.electricity_mix_repository import electricity_mixes
+from ecologits.estimations.text import _resolve_deployment, text_impacts
+from ecologits.impacts.llm import compute_llm_impacts
+from ecologits.model_repository import ParametersMoE, models
+from ecologits.tracers.utils import PROVIDER_CONFIG_MAP, ImpactsOutput
 from fastapi import APIRouter, Body, HTTPException
 
 from app.api.v1.responses.estimations import ESTIMATIONS_RESPONSES
 
 api_router_v1 = APIRouter(prefix="/v1")
+
+
+def _expert_text_impacts(
+    model_name: str,
+    provider: str | None,
+    output_tokens: int,
+    request_latency: float | None,
+    datacenter_location: str | None,
+    datacenter_pue: float | None,
+    datacenter_wue: float | None,
+    model_active_parameter_count: float | None,
+    model_total_parameter_count: float | None,
+    tps: float | None,
+    ttft: float | None,
+) -> ImpactsOutput:
+    """Compute impacts with the expert overrides, resolving the other inputs like `text_impacts` does.
+
+    `text_impacts` must have been called first with the same model and provider: it validates
+    the inputs and guarantees the deployment resolves.
+    """
+    # shortcut: `_resolve_deployment` is private to ecologits, replace it if the library exposes it.
+    internal_provider, registered_name = _resolve_deployment(model_name, provider)
+    model = models.find_model(provider=internal_provider, model_name=registered_name)
+    provider_config = PROVIDER_CONFIG_MAP[internal_provider]
+
+    if isinstance(model.architecture.parameters, ParametersMoE):
+        active_params = model.architecture.parameters.active
+        total_params = model.architecture.parameters.total
+    else:
+        active_params = total_params = model.architecture.parameters
+
+    electricity_mix = electricity_mixes.find_electricity_mix(
+        zone=datacenter_location or provider_config.datacenter_location or "WOR"
+    )
+    impacts = compute_llm_impacts(
+        model_active_parameter_count=(
+            active_params
+            if model_active_parameter_count is None
+            else model_active_parameter_count
+        ),
+        model_total_parameter_count=total_params
+        if model_total_parameter_count is None
+        else model_total_parameter_count,
+        output_token_count=output_tokens,
+        request_latency=request_latency,
+        if_electricity_mix_adpe=electricity_mix.adpe,
+        if_electricity_mix_pe=electricity_mix.pe,
+        if_electricity_mix_gwp=electricity_mix.gwp,
+        if_electricity_mix_wue=electricity_mix.wue,
+        datacenter_pue=datacenter_pue
+        if datacenter_pue is not None
+        else provider_config.datacenter_pue,
+        datacenter_wue=datacenter_wue
+        if datacenter_wue is not None
+        else provider_config.datacenter_wue,
+        tps=model.deployment.tps if tps is None else tps,
+        ttft=model.deployment.ttft if ttft is None else ttft,
+    )
+    impacts = ImpactsOutput.model_validate(impacts.model_dump())
+    for warning in model.warnings + electricity_mix.warnings:
+        impacts.add_warning(warning)
+    return impacts
 
 
 @api_router_v1.post(
@@ -14,7 +80,8 @@ api_router_v1 = APIRouter(prefix="/v1")
     description=(
         "Thin wrapper over `ecologits.estimations.text_impacts` (EcoLogits 0.12.0): "
         "the body fields match the function's arguments. "
-        "Input tokens and prompt caching are validated but do not affect estimates yet."
+        "Input tokens and prompt caching are validated but do not affect estimates yet. "
+        "The expert overrides replace the model's registered values; omit them to keep the defaults."
     ),
     responses=ESTIMATIONS_RESPONSES,
 )
@@ -99,8 +166,55 @@ def post_estimations_text(
             "`0` means no cache writes, omitted means unknown. Currently does not affect estimates."
         ),
     ),
+    model_active_parameter_count: float | None = Body(
+        default=None,
+        embed=True,
+        gt=0,
+        examples=[3.8],
+        description=(
+            "Expert override: active parameter count in billions (> 0). "
+            "Omit to use the model's registered value, keeping its min/max range. "
+            "When every model input is a plain number, impact values are plain numbers "
+            "instead of min/max intervals."
+        ),
+    ),
+    model_total_parameter_count: float | None = Body(
+        default=None,
+        embed=True,
+        gt=0,
+        examples=[38],
+        description=(
+            "Expert override: total parameter count in billions (> 0). "
+            "Omit to use the model's registered value, keeping its min/max range. "
+            "When every model input is a plain number, impact values are plain numbers "
+            "instead of min/max intervals."
+        ),
+    ),
+    tps: float | None = Body(
+        default=None,
+        embed=True,
+        gt=0,
+        examples=[65],
+        description=(
+            "Expert override: generation speed in tokens per second (> 0), used to estimate latency. "
+            "Omit to use the model's registered value. Ignored when `request_latency` is lower "
+            "than the resulting latency."
+        ),
+    ),
+    ttft: float | None = Body(
+        default=None,
+        embed=True,
+        ge=0,
+        examples=[2.17],
+        description=(
+            "Expert override: time to first token in seconds (>= 0), used to estimate latency. "
+            "Omit to use the model's registered value. Ignored when `request_latency` is lower "
+            "than the resulting latency."
+        ),
+    ),
 ):
     try:
+        # Validates the inputs and resolves the deployment, whatever the overrides.
         impacts = text_impacts(
             model_name=model_name,
             input_tokens=input_tokens,
@@ -121,5 +235,27 @@ def post_estimations_text(
         # Unknown model, provider or electricity mix zone: no estimate is computed.
         raise HTTPException(
             status_code=404, detail=[e.model_dump() for e in impacts.errors]
+        )
+    if any(
+        value is not None
+        for value in (
+            model_active_parameter_count,
+            model_total_parameter_count,
+            tps,
+            ttft,
+        )
+    ):
+        impacts = _expert_text_impacts(
+            model_name=model_name,
+            provider=provider,
+            output_tokens=output_tokens,
+            request_latency=request_latency,
+            datacenter_location=datacenter_location,
+            datacenter_pue=datacenter_pue,
+            datacenter_wue=datacenter_wue,
+            model_active_parameter_count=model_active_parameter_count,
+            model_total_parameter_count=model_total_parameter_count,
+            tps=tps,
+            ttft=ttft,
         )
     return {"impacts": impacts}
