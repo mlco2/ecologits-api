@@ -131,9 +131,8 @@ def post_estimations(
             provider=provider,
             model_name=model_name,
             output_token_count=output_token_count,
-            # Use high request latency if not provided, to default the latency estimation made with
-            # the TPS and TTFT data from OpenRouter.
-            # TODO: remove the high value when the estimations module in EcoLogits (Python) is ready
+            # v1beta is frozen on the legacy behavior; the ecologits.estimations
+            # module (available since 0.12.0) will be exposed under /v1 instead.
             request_latency=request_latency if request_latency is not None else 1e6,
             electricity_mix_zone=electricity_mix_zone,
         )
