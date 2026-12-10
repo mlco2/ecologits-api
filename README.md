@@ -81,7 +81,7 @@ Try it out at: [http://localhost:8000/docs#/Estimations/post_estimations_v1beta_
 - Input and output token counts
 - Optional overrides: `provider`, `request_latency`, `datacenter_location`, `datacenter_pue`, `datacenter_wue`, `cache_read_tokens`, `cache_write_tokens`
 
-Input tokens and prompt caching are validated but do not affect estimates yet. The catalog routes (`/v1beta/providers`, `/v1beta/models/{provider}`, `/v1beta/electricity-mix-zones/{zone}`) remain under `/v1beta` and are shared by both estimation routes.
+Input tokens and prompt caching are validated but do not affect estimates yet. The catalog routes (`/providers`, `/models/{provider}`, `/electricity-mix-zones/{zone}`) are available under both `/v1` and `/v1beta` and return the same responses.
 
 ```bash
 curl -X POST "https://api.ecologits.ai/v1/estimations/text" \

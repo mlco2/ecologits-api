@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.catalog.router import api_router_catalog
 from app.api.v1.router import api_router_v1
 from app.api.v1beta.router import api_router_v1beta
 from app.core.config import settings
@@ -53,5 +54,8 @@ async def health_check() -> dict[str, str]:
 
 
 # Include API router with version prefix
+# The catalog router is version-independent: it is mounted under every API version.
 app.include_router(api_router_v1)
+app.include_router(api_router_catalog, prefix="/v1")
 app.include_router(api_router_v1beta)
+app.include_router(api_router_catalog, prefix="/v1beta")
