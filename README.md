@@ -66,12 +66,37 @@ See the [deployment guide](DEPLOYMENT.md) for a simple guide to running the API 
 Use the `/v1beta/estimations` endpoint to estimate the environmental impacts of your LLM generation requests by providing:
 
 - Provider name (e.g., "openai")
-- Model name (e.g., "gpt-4o-mini")
+- Model name (e.g., "gpt-6-luna")
 - Output token count
 - Request latency (optional)
 - Electricity mix zone (optional, defaults to "WOR")
 
 Try it out at: [http://localhost:8000/docs#/Estimations/post_estimations_v1beta_estimations_post](http://localhost:8000/docs#/Estimations/post_estimations_v1beta_estimations_post)
+
+### `/v1/estimations/text`
+
+`/v1/estimations` (v1beta) wraps the legacy `llm_impacts` function and is kept for existing clients. New clients should use `POST /v1/estimations/text`, a thin wrapper over `ecologits.estimations.text_impacts` (EcoLogits 0.12.0): the body fields have the same names as the function arguments.
+
+- Model ID with its provider namespace (e.g., `openai/gpt-6-luna`)
+- Input and output token counts
+- Optional overrides: `provider`, `request_latency`, `datacenter_location`, `datacenter_pue`, `datacenter_wue`, `cache_read_tokens`, `cache_write_tokens`
+
+Input tokens and prompt caching are validated but do not affect estimates yet. The catalog routes (`/providers`, `/models/{provider}`, `/electricity-mix-zones/{zone}`) are available under both `/v1` and `/v1beta` and return the same responses.
+
+Expert overrides replace the model's registered values. Omit them to keep the defaults:
+
+- `model_active_parameter_count`, `model_total_parameter_count`: parameter counts in billions, as in `/v1beta/models/{provider}`.
+- `tps`, `ttft`: generation speed in tokens per second, and time to first token in seconds. They are used to estimate the latency and are ignored when `request_latency` is lower than the estimated latency.
+
+When every model input is a plain number, for example after a parameter override, impact values are plain numbers instead of `{"min", "max"}` intervals.
+
+```bash
+curl -X POST "https://api.ecologits.ai/v1/estimations/text" \
+  -H "Content-Type: application/json" \
+  -d '{"model_name": "openai/gpt-6-luna", "input_tokens": 100, "output_tokens": 300}'
+```
+
+Unknown models, providers and zones return HTTP `404` with the EcoLogits error codes (`model-not-registered`, `zone-not-registered`). Invalid token counts, cache splits, latency, PUE or WUE return HTTP `422`.
 
 ## Run tests
 
