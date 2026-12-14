@@ -1,8 +1,13 @@
 from ecologits.electricity_mix_repository import electricity_mixes
 from ecologits.estimations.text import _resolve_deployment, text_impacts
+from ecologits.estimations.video import video_impacts
 from ecologits.impacts.llm import compute_llm_impacts
 from ecologits.model_repository import ParametersMoE, models
-from ecologits.tracers.utils import PROVIDER_CONFIG_MAP, ImpactsOutput
+from ecologits.tracers.utils import (
+    PROVIDER_CONFIG_MAP,
+    ImpactsOutput,
+    _validate_datacenter_override,
+)
 from fastapi import APIRouter, Body, HTTPException
 
 from app.api.v1.responses.estimations import ESTIMATIONS_RESPONSES
@@ -257,5 +262,92 @@ def post_estimations_text(
             model_total_parameter_count=model_total_parameter_count,
             tps=tps,
             ttft=ttft,
+        )
+    return {"impacts": impacts}
+
+
+@api_router_v1.post(
+    "/estimations/video",
+    response_model=dict,
+    tags=["Estimations"],
+    summary="Estimate environmental impacts of a video generation request",
+    description=(
+        "Thin wrapper over `ecologits.estimations.video.video_impacts` (EcoLogits 0.12.0): "
+        "the body fields match the function's arguments."
+    ),
+    responses=ESTIMATIONS_RESPONSES,
+)
+def post_estimations_video(
+    model_name: str = Body(
+        ...,
+        embed=True,
+        examples=["google/veo-3.0"],
+        description="EcoLogits video model ID: the developer's namespace and the model name (e.g. `google/veo-3.0`).",
+    ),
+    resolution: str = Body(
+        ...,
+        embed=True,
+        examples=["1080p"],
+        description=(
+            'Video resolution: a named value (`"720p"`, `"1080p"`, `"4k"`) '
+            'or a `"widthxheight"` pair such as `"1920x1080"`. '
+            "Other values are rejected."
+        ),
+    ),
+    duration: float = Body(
+        ...,
+        embed=True,
+        gt=0,
+        examples=[8],
+        description="Length of the video to generate, in seconds (> 0).",
+    ),
+    with_audio: bool = Body(
+        default=True,
+        embed=True,
+        description="Whether the video generation also includes audio.",
+    ),
+    datacenter_location: str | None = Body(
+        default=None,
+        embed=True,
+        examples=["WOR"],
+        description=(
+            "Electricity mix zone, using ISO 3166-1 alpha-3 codes or an aggregate zone such as `WOR`. "
+            "Uses the provider's default location when omitted."
+        ),
+    ),
+    datacenter_pue: float | None = Body(
+        default=None,
+        embed=True,
+        examples=[1.2],
+        description="Datacenter Power Usage Effectiveness (>= 1). Uses the provider default when omitted.",
+    ),
+    datacenter_wue: float | None = Body(
+        default=None,
+        embed=True,
+        examples=[0.6],
+        description="Datacenter Water Usage Effectiveness in L/kWh (>= 0). Uses the provider default when omitted.",
+    ),
+):
+    try:
+        # `video_impacts` validates the resolution but, unlike the text path, not PUE/WUE.
+        _validate_datacenter_override("datacenter_pue", datacenter_pue, 1)
+        _validate_datacenter_override("datacenter_wue", datacenter_wue, 0)
+        impacts = video_impacts(
+            model_name=model_name,
+            resolution=resolution,
+            duration=duration,
+            with_audio=with_audio,
+            datacenter_location=datacenter_location,
+            datacenter_pue=datacenter_pue,
+            datacenter_wue=datacenter_wue,
+        )
+    except ValueError as error:
+        # Invalid resolution or datacenter PUE/WUE.
+        raise HTTPException(status_code=422, detail=str(error))
+
+    if impacts.errors:
+        # Unknown video model or electricity mix zone: no estimate is computed.
+        raise HTTPException(
+            status_code=404, detail=[e.model_dump() for e in impacts.errors]
         )
     return {"impacts": impacts}
