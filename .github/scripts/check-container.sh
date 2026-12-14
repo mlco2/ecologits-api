@@ -68,6 +68,7 @@ estimations = (
         dict(provider='openai', model_name='gpt-4o-mini', output_token_count=150, request_latency=1.2, electricity_mix_zone='WOR'),
     ),
     ('/v1/estimations/text', dict(model_name='openai/gpt-6-luna', input_tokens=100, output_tokens=150, request_latency=1.2, datacenter_location='WOR')),
+    ('/v1/estimations/video', dict(model_name='google/veo-3.0', resolution='1080p', duration=8, datacenter_location='WOR')),
 )
 for path, payload in estimations:
     request = urllib.request.Request(base + path, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
