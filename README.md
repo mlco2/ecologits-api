@@ -7,7 +7,7 @@
 
 # Ecologits API
 
-An API to estimate the environmental impacts of LLM generation requests.
+An API to estimate the environmental impacts of LLM and video generation requests.
 
 Part of [EcoLogits](https://github.com/mlco2/ecologits), maintained by the [Code Carbon](https://www.helloasso.com/associations/code-carbon) non-profit. **Live docs:** [api.ecologits.ai/docs](https://api.ecologits.ai/docs)
 
@@ -97,6 +97,23 @@ curl -X POST "https://api.ecologits.ai/v1/estimations/text" \
 ```
 
 Unknown models, providers and zones return HTTP `404` with the EcoLogits error codes (`model-not-registered`, `zone-not-registered`). Invalid token counts, cache splits, latency, PUE or WUE return HTTP `422`.
+
+### `/v1/estimations/video`
+
+Use `POST /v1/estimations/video` to estimate the impacts of a video generation request. It is a thin wrapper over `ecologits.estimations.video_impacts` (EcoLogits 0.12.0): the body fields have the same names as the function arguments.
+
+- Model ID with its provider namespace (e.g., `google/veo-3.0`). Video models are not listed by the catalog routes; the available IDs are `alibaba/wan2.1`, `alibaba/wan2.2`, `bytedance/seedance-1.0`, `bytedance/seedance-1.5-pro`, `google/veo-3.0`, `google/veo-3.0-fast`, `google/veo-3.1`, `google/veo-3.1-fast`, `klingai/kling-v1.6`, `klingai/kling-v2.6`, `klingai/kling-v3`, `lightricks/ltx-2-t2v`, `lightricks/ltx-2-t2va`, `openai/sora-2-pro`, `runway/gen-4.5`, `tencent/hunyuanvideo`, `tencent/hunyuanvideo-1.5`.
+- Resolution: `720p`, `1080p`, `4k`, or a `widthxheight` pair such as `1920x1080`
+- Duration in seconds, above 0
+- Optional: `with_audio` (defaults to `true`), `datacenter_location`, `datacenter_pue`, `datacenter_wue`
+
+```bash
+curl -X POST "https://api.ecologits.ai/v1/estimations/video" \
+  -H "Content-Type: application/json" \
+  -d '{"model_name": "google/veo-3.0", "resolution": "1080p", "duration": 8}'
+```
+
+Unknown models and zones return HTTP `404`. Unsupported resolutions, invalid durations, PUE or WUE return HTTP `422`.
 
 ## Run tests
 
