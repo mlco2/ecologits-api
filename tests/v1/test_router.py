@@ -1,5 +1,6 @@
 import pytest
 from ecologits.estimations.text import text_impacts
+from ecologits.estimations.video import video_impacts
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -210,3 +211,64 @@ def test_post_estimations_text_expert_override_unknown_model():
     )
 
     assert response.status_code == 404
+
+
+def test_post_estimations_video():
+    """The route is a thin wrapper over ecologits.estimations.video_impacts."""
+    payload = {
+        "model_name": "google/veo-3.0",
+        "resolution": "1080p",
+        "duration": 8,
+        "with_audio": True,
+        "datacenter_location": "WOR",
+    }
+
+    response = client.post("/v1/estimations/video", json=payload)
+
+    assert response.status_code == 200
+    expected = video_impacts(**payload).model_dump()
+    assert response.json() == {"impacts": expected}
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["does-not-exist/veo-3.0", "google/does-not-exist"],
+)
+def test_post_estimations_video_not_found(model_name: str):
+    """Unknown video model returns 404 with the EcoLogits errors."""
+    payload = {"model_name": model_name, "resolution": "1080p", "duration": 8}
+
+    response = client.post("/v1/estimations/video", json=payload)
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("resolution", ["999x999x999", "not-a-resolution", "2160x"])
+def test_post_estimations_video_invalid_resolution(resolution: str):
+    """Unsupported or malformed resolutions return 422."""
+    payload = {"model_name": "google/veo-3.0", "resolution": resolution, "duration": 8}
+
+    response = client.post("/v1/estimations/video", json=payload)
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"duration": 0},
+        {"datacenter_pue": 0.5},
+        {"datacenter_wue": -1},
+    ],
+)
+def test_post_estimations_video_invalid(override: dict):
+    """Invalid duration and datacenter overrides return 422, as on the text route."""
+    payload = {
+        "model_name": "google/veo-3.0",
+        "resolution": "1080p",
+        "duration": 8,
+    } | override
+
+    response = client.post("/v1/estimations/video", json=payload)
+
+    assert response.status_code == 422
